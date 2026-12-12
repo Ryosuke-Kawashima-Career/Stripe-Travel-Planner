@@ -4,17 +4,32 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 from travel_planner.agents.event_bus import AgentEventBus
+from travel_planner.agents.revision import (
+    RevisionPlan,
+    analyze_revision,
+    apply_activity_reschedule,
+    apply_price_preference,
+    merge_activity_options,
+)
+from travel_planner.agents.subagents import (
+    AGENT_NAMES,
+    PlanResult,
+    SubagentExecutionError,
+    resolve_booking,
+    run_activities_subagent,
+    run_flights_subagent,
+    run_hotels_subagent,
+    select_itinerary_items,
+)
 from travel_planner.models import (
     ActivityOption,
     AgentEvent,
     AgentRole,
     AgentStatus,
     BookingItem,
-    BookingItemType,
     BookingRecord,
     BookingStatus,
     ChatMessage,
@@ -24,7 +39,6 @@ from travel_planner.models import (
     MessageRole,
     PaymentSession,
     PaymentStatus,
-    SessionState,
     TripRequest,
 )
 from travel_planner.protocols import (
@@ -35,115 +49,17 @@ from travel_planner.protocols import (
 )
 from travel_planner.session_store import InMemorySessionStore
 
-AGENT_NAMES: dict[AgentRole, str] = {
-    AgentRole.COORDINATOR: "coordinator",
-    AgentRole.FLIGHTS: "flights-agent",
-    AgentRole.HOTELS: "hotels-agent",
-    AgentRole.ACTIVITIES: "activities-agent",
-    AgentRole.BOOKING: "booking-agent",
-    AgentRole.PAYMENT: "payment-agent",
-}
-
-
-class SubagentExecutionError(RuntimeError):
-    """Raised when one or more subagents fail during an orchestrated step."""
-
-    def __init__(self, errors: dict[AgentRole, Exception]) -> None:
-        self.errors = dict(errors)
-        details = "; ".join(f"{role.value}: {exc}" for role, exc in self.errors.items())
-        super().__init__(f"Subagent execution failed ({details})")
-
-
-@dataclass(frozen=True, slots=True)
-class PlanResult:
-    """Result returned after coordinating a trip planning or revision turn."""
-
-    session: SessionState
-    trip_request: TripRequest
-    itinerary: Itinerary
-    assistant_message: ChatMessage
-
-
-def select_itinerary_items(
-    itinerary: Itinerary,
-    item_ids: Sequence[str],
-) -> list[BookingItem]:
-    """Convert selected flight, hotel, or activity IDs from an Itinerary into BookingItems."""
-    if not item_ids:
-        raise ValueError("At least one item_id must be selected")
-
-    flights_by_id: dict[str, FlightOption] = {f.id: f for f in itinerary.flights}
-    hotels_by_id: dict[str, HotelOption] = {h.id: h for h in itinerary.hotels}
-    activities_by_id: dict[str, ActivityOption] = {a.id: a for a in itinerary.activities}
-
-    for day in itinerary.days:
-        for flight in day.flights:
-            flights_by_id.setdefault(flight.id, flight)
-        if day.hotel is not None:
-            hotels_by_id.setdefault(day.hotel.id, day.hotel)
-        for activity in day.activities:
-            activities_by_id.setdefault(activity.id, activity)
-
-    booking_items: list[BookingItem] = []
-    missing_ids: list[str] = []
-
-    for item_id in item_ids:
-        if item_id in flights_by_id:
-            flight = flights_by_id[item_id]
-            booking_items.append(
-                BookingItem(
-                    item_id=flight.id,
-                    item_type=BookingItemType.FLIGHT,
-                    title=f"{flight.airline} {flight.flight_number}",
-                    unit_price=flight.price,
-                    currency=flight.currency,
-                    provider=flight.provider,
-                    metadata={
-                        "origin": flight.origin.name,
-                        "destination": flight.destination.name,
-                    },
-                )
-            )
-        elif item_id in hotels_by_id:
-            hotel = hotels_by_id[item_id]
-            booking_items.append(
-                BookingItem(
-                    item_id=hotel.id,
-                    item_type=BookingItemType.HOTEL,
-                    title=hotel.name,
-                    unit_price=hotel.total_price,
-                    currency=hotel.currency,
-                    provider=hotel.provider,
-                    metadata={
-                        "check_in": hotel.check_in.isoformat(),
-                        "check_out": hotel.check_out.isoformat(),
-                    },
-                )
-            )
-        elif item_id in activities_by_id:
-            activity = activities_by_id[item_id]
-            booking_items.append(
-                BookingItem(
-                    item_id=activity.id,
-                    item_type=BookingItemType.ACTIVITY,
-                    title=activity.title,
-                    unit_price=activity.price,
-                    currency=activity.currency,
-                    provider=activity.provider,
-                    metadata={"location": activity.location.name},
-                )
-            )
-        else:
-            missing_ids.append(item_id)
-
-    if missing_ids:
-        raise ValueError(f"Unknown itinerary item ID(s): {', '.join(missing_ids)}")
-
-    return booking_items
+__all__ = [
+    "AGENT_NAMES",
+    "PlanResult",
+    "SubagentExecutionError",
+    "TravelOrchestrator",
+    "select_itinerary_items",
+]
 
 
 class TravelOrchestrator:
-    """Coordinates travel planning, booking, and payment via specialized subagents."""
+    """Coordinates travel planning, revision, booking, and payment via specialized subagents."""
 
     def __init__(
         self,
@@ -238,72 +154,48 @@ class TravelOrchestrator:
             raise
 
         self._session_store.set_trip_request(session_id, trip_request)
-        self._emit(
-            session_id,
-            role=AgentRole.COORDINATOR,
-            status=AgentStatus.WAITING,
-            summary=(
-                f"Delegating flights, hotels, and activities search for "
-                f"{trip_request.destination}"
-            ),
-            metadata={
-                "phase": "search",
-                "destination": trip_request.destination,
-                "subagents": [
-                    AgentRole.FLIGHTS.value,
-                    AgentRole.HOTELS.value,
-                    AgentRole.ACTIVITIES.value,
-                ],
-            },
-        )
 
-        flights_res, hotels_res, activities_res = await asyncio.gather(
-            self._run_flights_subagent(session_id, trip_request),
-            self._run_hotels_subagent(session_id, trip_request),
-            self._run_activities_subagent(session_id, trip_request),
-            return_exceptions=True,
-        )
-
-        errors: dict[AgentRole, Exception] = {}
-        if isinstance(flights_res, BaseException):
-            if not isinstance(flights_res, Exception):
-                raise flights_res
-            errors[AgentRole.FLIGHTS] = flights_res
-        if isinstance(hotels_res, BaseException):
-            if not isinstance(hotels_res, Exception):
-                raise hotels_res
-            errors[AgentRole.HOTELS] = hotels_res
-        if isinstance(activities_res, BaseException):
-            if not isinstance(activities_res, Exception):
-                raise activities_res
-            errors[AgentRole.ACTIVITIES] = activities_res
-
-        if errors:
-            failed_names = ", ".join(role.value for role in errors)
-            self._emit(
-                session_id,
-                role=AgentRole.COORDINATOR,
-                status=AgentStatus.ERROR,
-                summary=f"Travel search failed for: {failed_names}",
-                metadata={
-                    "phase": "search",
-                    "failed_roles": [role.value for role in errors],
-                    "errors": {role.value: str(exc) for role, exc in errors.items()},
-                },
+        revision_plan: RevisionPlan | None = None
+        if is_revision and state.itinerary is not None:
+            revision_plan = analyze_revision(
+                content,
+                state.trip_request,
+                trip_request,
+                state.itinerary,
             )
-            raise SubagentExecutionError(errors)
+            if (
+                revision_plan.budget_limit is not None
+                and trip_request.budget != revision_plan.budget_limit
+            ):
+                trip_request = trip_request.model_copy(
+                    update={"budget": revision_plan.budget_limit}
+                )
+                self._session_store.set_trip_request(session_id, trip_request)
 
-        flights = flights_res
-        hotels = hotels_res
-        activities = activities_res
+            flights, hotels, activities = await self._execute_revision_search(
+                session_id,
+                trip_request,
+                state.itinerary,
+                revision_plan,
+            )
+        else:
+            flights, hotels, activities = await self._execute_initial_search(
+                session_id,
+                trip_request,
+            )
 
         self._emit(
             session_id,
             role=AgentRole.COORDINATOR,
             status=AgentStatus.WORKING,
-            summary=f"Assembling itinerary for {trip_request.destination}",
+            summary=(
+                f"Updating itinerary for {trip_request.destination}"
+                if is_revision
+                else f"Assembling itinerary for {trip_request.destination}"
+            ),
             metadata={
                 "phase": "build_itinerary",
+                "is_revision": is_revision,
                 "flights": len(flights),
                 "hotels": len(hotels),
                 "activities": len(activities),
@@ -318,6 +210,8 @@ class TravelOrchestrator:
                 activities,
                 feedback=content if is_revision else None,
             )
+            if revision_plan is not None and revision_plan.reschedule is not None:
+                itinerary = apply_activity_reschedule(itinerary, revision_plan.reschedule)
             stored_itinerary = self._session_store.set_itinerary(session_id, itinerary)
             updated_session = self._session_store.require_session(session_id)
             reply_text = await self._llm_planner.reply(updated_session, content)
@@ -339,9 +233,14 @@ class TravelOrchestrator:
             session_id,
             role=AgentRole.COORDINATOR,
             status=AgentStatus.DONE,
-            summary=f"Itinerary ready for {trip_request.destination}",
+            summary=(
+                f"Updated itinerary ready for {trip_request.destination}"
+                if is_revision
+                else f"Itinerary ready for {trip_request.destination}"
+            ),
             metadata={
                 "phase": "complete",
+                "is_revision": is_revision,
                 "itinerary_id": stored_itinerary.id,
                 "total_estimated_cost": stored_itinerary.total_estimated_cost,
             },
@@ -354,6 +253,177 @@ class TravelOrchestrator:
             itinerary=stored_itinerary,
             assistant_message=assistant_message,
         )
+
+    async def _execute_initial_search(
+        self,
+        session_id: str,
+        trip_request: TripRequest,
+    ) -> tuple[list[FlightOption], list[HotelOption], list[ActivityOption]]:
+        self._emit(
+            session_id,
+            role=AgentRole.COORDINATOR,
+            status=AgentStatus.WAITING,
+            summary=(
+                f"Delegating flights, hotels, and activities search for "
+                f"{trip_request.destination}"
+            ),
+            metadata={
+                "phase": "search",
+                "destination": trip_request.destination,
+                "subagents": [
+                    AgentRole.FLIGHTS.value,
+                    AgentRole.HOTELS.value,
+                    AgentRole.ACTIVITIES.value,
+                ],
+            },
+        )
+        results = await self._dispatch_search_roles(
+            session_id,
+            trip_request,
+            (AgentRole.FLIGHTS, AgentRole.HOTELS, AgentRole.ACTIVITIES),
+            is_revision=False,
+        )
+        return (
+            results[AgentRole.FLIGHTS],
+            results[AgentRole.HOTELS],
+            results[AgentRole.ACTIVITIES],
+        )
+
+    async def _execute_revision_search(
+        self,
+        session_id: str,
+        trip_request: TripRequest,
+        existing_itinerary: Itinerary,
+        plan: RevisionPlan,
+    ) -> tuple[list[FlightOption], list[HotelOption], list[ActivityOption]]:
+        flights = [f.model_copy(deep=True) for f in existing_itinerary.flights]
+        hotels = [h.model_copy(deep=True) for h in existing_itinerary.hotels]
+        activities = [a.model_copy(deep=True) for a in existing_itinerary.activities]
+
+        if not plan.target_roles:
+            self._emit(
+                session_id,
+                role=AgentRole.COORDINATOR,
+                status=AgentStatus.WORKING,
+                summary=f"Revising itinerary: {plan.reason}",
+                metadata={
+                    "phase": "revision_reschedule",
+                    "is_revision": True,
+                    "subagents": [],
+                    "preserved": [role.value for role in plan.preserved_roles],
+                },
+            )
+            return flights, hotels, activities
+
+        self._emit(
+            session_id,
+            role=AgentRole.COORDINATOR,
+            status=AgentStatus.WAITING,
+            summary=f"Revising itinerary: {plan.reason}",
+            metadata={
+                "phase": "revision_search",
+                "is_revision": True,
+                "destination": trip_request.destination,
+                "subagents": [role.value for role in plan.target_roles],
+                "preserved": [role.value for role in plan.preserved_roles],
+                "budget_limit": plan.budget_limit,
+            },
+        )
+
+        results = await self._dispatch_search_roles(
+            session_id,
+            trip_request,
+            plan.target_roles,
+            is_revision=True,
+        )
+        if AgentRole.FLIGHTS in results:
+            flights = results[AgentRole.FLIGHTS]
+        if AgentRole.HOTELS in results:
+            hotels = results[AgentRole.HOTELS]
+        if AgentRole.ACTIVITIES in results:
+            searched = results[AgentRole.ACTIVITIES]
+            activities = (
+                merge_activity_options(activities, searched)
+                if plan.merge_activities
+                else searched
+            )
+
+        return apply_price_preference(
+            flights=flights,
+            hotels=hotels,
+            activities=activities,
+            plan=plan,
+        )
+
+    async def _dispatch_search_roles(
+        self,
+        session_id: str,
+        trip_request: TripRequest,
+        roles: Sequence[AgentRole],
+        *,
+        is_revision: bool,
+    ) -> dict[AgentRole, Any]:
+        tasks: list[Any] = []
+        for role in roles:
+            if role == AgentRole.FLIGHTS:
+                tasks.append(
+                    run_flights_subagent(
+                        self._travel_provider,
+                        self._emit,
+                        session_id,
+                        trip_request,
+                        is_revision=is_revision,
+                    )
+                )
+            elif role == AgentRole.HOTELS:
+                tasks.append(
+                    run_hotels_subagent(
+                        self._travel_provider,
+                        self._emit,
+                        session_id,
+                        trip_request,
+                        is_revision=is_revision,
+                    )
+                )
+            elif role == AgentRole.ACTIVITIES:
+                tasks.append(
+                    run_activities_subagent(
+                        self._travel_provider,
+                        self._emit,
+                        session_id,
+                        trip_request,
+                        is_revision=is_revision,
+                    )
+                )
+
+        raw_results = await asyncio.gather(*tasks, return_exceptions=True)
+        errors: dict[AgentRole, Exception] = {}
+        resolved: dict[AgentRole, Any] = {}
+        for role, res in zip(roles, raw_results, strict=True):
+            if isinstance(res, BaseException):
+                if not isinstance(res, Exception):
+                    raise res
+                errors[role] = res
+            else:
+                resolved[role] = res
+
+        if errors:
+            failed_names = ", ".join(role.value for role in errors)
+            self._emit(
+                session_id,
+                role=AgentRole.COORDINATOR,
+                status=AgentStatus.ERROR,
+                summary=f"Travel search failed for: {failed_names}",
+                metadata={
+                    "phase": "revision_search" if is_revision else "search",
+                    "is_revision": is_revision,
+                    "failed_roles": [role.value for role in errors],
+                    "errors": {role.value: str(exc) for role, exc in errors.items()},
+                },
+            )
+            raise SubagentExecutionError(errors)
+
+        return resolved
 
     async def create_booking(
         self,
@@ -450,7 +520,7 @@ class TravelOrchestrator:
     ) -> PaymentSession:
         """Delegate checkout session creation to the payment subagent."""
         state = self._session_store.require_session(session_id)
-        booking = self._resolve_booking(state, booking_id)
+        booking = resolve_booking(state, booking_id)
 
         self._emit(
             session_id,
@@ -639,128 +709,3 @@ class TravelOrchestrator:
             },
         )
         return stored
-
-    async def _run_flights_subagent(
-        self,
-        session_id: str,
-        request: TripRequest,
-    ) -> list[FlightOption]:
-        self._emit(
-            session_id,
-            role=AgentRole.FLIGHTS,
-            status=AgentStatus.WORKING,
-            summary=f"Searching flights to {request.destination}",
-            metadata={"destination": request.destination, "origin": request.origin},
-        )
-        try:
-            flights = await self._travel_provider.search_flights(request)
-        except Exception as exc:
-            self._emit(
-                session_id,
-                role=AgentRole.FLIGHTS,
-                status=AgentStatus.ERROR,
-                summary=f"Flight search failed: {exc}",
-                metadata={"error": str(exc)},
-            )
-            raise
-
-        summary = (
-            f"Found {len(flights)} flight option(s)"
-            if flights
-            else f"No matching flights found for {request.destination}"
-        )
-        self._emit(
-            session_id,
-            role=AgentRole.FLIGHTS,
-            status=AgentStatus.DONE,
-            summary=summary,
-            metadata={"count": len(flights)},
-        )
-        return flights
-
-    async def _run_hotels_subagent(
-        self,
-        session_id: str,
-        request: TripRequest,
-    ) -> list[HotelOption]:
-        self._emit(
-            session_id,
-            role=AgentRole.HOTELS,
-            status=AgentStatus.WORKING,
-            summary=f"Searching hotels in {request.destination}",
-            metadata={"destination": request.destination},
-        )
-        try:
-            hotels = await self._travel_provider.search_hotels(request)
-        except Exception as exc:
-            self._emit(
-                session_id,
-                role=AgentRole.HOTELS,
-                status=AgentStatus.ERROR,
-                summary=f"Hotel search failed: {exc}",
-                metadata={"error": str(exc)},
-            )
-            raise
-
-        summary = (
-            f"Found {len(hotels)} hotel option(s)"
-            if hotels
-            else f"No matching hotels found in {request.destination}"
-        )
-        self._emit(
-            session_id,
-            role=AgentRole.HOTELS,
-            status=AgentStatus.DONE,
-            summary=summary,
-            metadata={"count": len(hotels)},
-        )
-        return hotels
-
-    async def _run_activities_subagent(
-        self,
-        session_id: str,
-        request: TripRequest,
-    ) -> list[ActivityOption]:
-        self._emit(
-            session_id,
-            role=AgentRole.ACTIVITIES,
-            status=AgentStatus.WORKING,
-            summary=f"Searching activities in {request.destination}",
-            metadata={"destination": request.destination},
-        )
-        try:
-            activities = await self._travel_provider.search_activities(request)
-        except Exception as exc:
-            self._emit(
-                session_id,
-                role=AgentRole.ACTIVITIES,
-                status=AgentStatus.ERROR,
-                summary=f"Activity search failed: {exc}",
-                metadata={"error": str(exc)},
-            )
-            raise
-
-        summary = (
-            f"Found {len(activities)} activity option(s)"
-            if activities
-            else f"No matching activities found in {request.destination}"
-        )
-        self._emit(
-            session_id,
-            role=AgentRole.ACTIVITIES,
-            status=AgentStatus.DONE,
-            summary=summary,
-            metadata={"count": len(activities)},
-        )
-        return activities
-
-    @staticmethod
-    def _resolve_booking(state: SessionState, booking_id: str | None) -> BookingRecord:
-        if not state.bookings:
-            raise ValueError(f"No bookings exist for session {state.session_id}")
-        if booking_id is None:
-            return state.bookings[-1]
-        for booking in state.bookings:
-            if booking.id == booking_id:
-                return booking
-        raise LookupError(f"Booking not found: {booking_id}")
