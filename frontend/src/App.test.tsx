@@ -63,6 +63,7 @@ describe("App shell", () => {
     const html = renderToStaticMarkup(<App />);
 
     expect(html).toContain("Stripe Travel Planner");
+    expect(html).toContain('data-theme="light"');
     expect(html).toContain('data-slot="chat"');
     expect(html).toContain('data-slot="itinerary"');
     expect(html).toContain('data-slot="checkout"');

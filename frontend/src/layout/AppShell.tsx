@@ -50,7 +50,7 @@ export function AppShell({
     }`;
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme="light">
       <header className="app-header">
         <div className="app-brand">
           <span className="app-brand-mark" aria-hidden="true">

@@ -1,19 +1,22 @@
 :root {
-  --bg-canvas: #0b1020;
-  --bg-surface: #121930;
-  --bg-surface-elevated: #182240;
-  --border-subtle: #263357;
-  --border-strong: #3a4c7d;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
+  color-scheme: light;
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f1f5f9;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
   --text-muted: #64748b;
   --accent: #635bff;
-  --accent-hover: #7a73ff;
-  --accent-soft: rgba(99, 91, 255, 0.16);
-  --status-ok: #22c55e;
-  --status-warn: #f59e0b;
-  --status-err: #ef4444;
-  --status-err-bg: rgba(239, 68, 68, 0.14);
+  --accent-hover: #4f46e5;
+  --accent-soft: rgba(99, 91, 255, 0.1);
+  --status-ok: #15803d;
+  --status-warn: #b45309;
+  --status-err: #dc2626;
+  --status-err-text: #991b1b;
+  --status-err-bg: #fef2f2;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
   --radius-md: 10px;
   --radius-sm: 6px;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
@@ -158,19 +161,24 @@ body,
   padding: 10px 16px;
   background: var(--status-err-bg);
   border-bottom: 1px solid var(--status-err);
-  color: #fecaca;
+  color: var(--status-err-text);
   font-size: 0.875rem;
 }
 
 .error-banner-dismiss {
   appearance: none;
   background: transparent;
-  border: 1px solid rgba(254, 202, 202, 0.4);
-  color: #fecaca;
+  border: 1px solid rgba(153, 27, 27, 0.35);
+  color: var(--status-err-text);
   border-radius: var(--radius-sm);
   padding: 4px 8px;
   font-size: 0.75rem;
+  font-weight: 500;
   cursor: pointer;
+}
+
+.error-banner-dismiss:hover {
+  background: rgba(220, 38, 38, 0.08);
 }
 
 .mobile-panel-nav {
@@ -197,7 +205,8 @@ body,
 .mobile-nav-tab[aria-selected="true"] {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--text-primary);
+  color: var(--accent-hover);
+  font-weight: 600;
 }
 
 .workspace-grid {
@@ -215,6 +224,7 @@ body,
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
   min-height: 260px;
   min-width: 0;
   overflow: hidden;
