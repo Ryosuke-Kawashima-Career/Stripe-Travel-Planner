@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, apiClient, type TravelPlannerApiClient } from "./api";
 import { CalendarView } from "./components/CalendarView";
 import { ChatPanel } from "./components/ChatPanel";
+import { CheckoutPanel } from "./components/CheckoutPanel";
 import { MapView } from "./components/MapView";
 import { SwarmPanel } from "./components/SwarmPanel";
 import { AppShell } from "./layout/AppShell";
@@ -220,7 +221,31 @@ export function App({
         calendarPanel ?? <CalendarView itinerary={session?.itinerary ?? null} />
       }
       itineraryPanel={itineraryPanel}
-      checkoutPanel={checkoutPanel}
+      checkoutPanel={
+        checkoutPanel ?? (
+          <CheckoutPanel
+            sessionId={sessionId}
+            itinerary={session?.itinerary ?? null}
+            bookings={session?.bookings ?? []}
+            payment={session?.payment ?? null}
+            client={client}
+            onBookingCreated={(booking) => {
+              setSession((current) =>
+                current && current.session_id === sessionId
+                  ? { ...current, bookings: [...current.bookings, booking] }
+                  : current,
+              );
+            }}
+            onPaymentUpdated={(payment) => {
+              setSession((current) =>
+                current && current.session_id === sessionId
+                  ? { ...current, payment }
+                  : current,
+              );
+            }}
+          />
+        )
+      }
     />
   );
 }
