@@ -6,9 +6,10 @@
 # (ux-found P2 after backlog P2), then issue number.
 # Usage: ready.sh [--count]
 set -euo pipefail
+PY=python3; python3 --version >/dev/null 2>&1 || PY=python
 json=$(gh issue list --state open --limit 500 --json number,title,labels,body)
-closed=$(gh issue list --state closed --limit 1000 --json number | python3 -c 'import json,sys; print(json.dumps([i["number"] for i in json.load(sys.stdin)]))')
-python3 - "$json" "$closed" "${1:-}" <<'EOF'
+closed=$(gh issue list --state closed --limit 1000 --json number | "$PY" -c 'import json,sys; print(json.dumps([i["number"] for i in json.load(sys.stdin)]))')
+"$PY" - "$json" "$closed" "${1:-}" <<'EOF'
 import json, re, sys
 issues, closed, mode = json.loads(sys.argv[1]), set(json.loads(sys.argv[2])), sys.argv[3]
 def rank(i):

@@ -4,6 +4,7 @@
 # Two workers that claim the same issue at once both see two labels; the name that sorts
 # first keeps it, so exactly one of them wins without talking to anyone.
 set -euo pipefail
+PY=python3; python3 --version >/dev/null 2>&1 || PY=python
 n=$1 name=$2
 
 # ev KIND [JSON-FIELDS]: append one line to the swarm event log that swarm-dash reads, next
@@ -24,7 +25,7 @@ ev() {
 gh label create "claimed:$name" --color BFD4F2 --force >/dev/null
 gh issue edit "$n" --add-label "claimed:$name" >/dev/null
 sleep 2
-first=$(gh issue view "$n" --json labels | python3 -c '
+first=$(gh issue view "$n" --json labels | "$PY" -c '
 import json, sys
 names = sorted(l["name"][8:] for l in json.load(sys.stdin)["labels"] if l["name"].startswith("claimed:"))
 print(names[0] if names else "")')
