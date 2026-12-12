@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, apiClient, type TravelPlannerApiClient } from "./api";
 import { ChatPanel } from "./components/ChatPanel";
+import { SwarmPanel } from "./components/SwarmPanel";
 import { AppShell } from "./layout/AppShell";
 import type {
   AgentEvent,
@@ -204,7 +205,14 @@ export function App({
       onDismissError={() => setError(null)}
       onCreateSession={handleCreateSession}
       chatPanel={chatPanel ?? defaultChatPanel}
-      swarmPanel={swarmPanel}
+      swarmPanel={
+        swarmPanel ?? (
+          <SwarmPanel
+            events={session?.agent_events ?? []}
+            streamStatus={streamStatus}
+          />
+        )
+      }
       mapPanel={mapPanel}
       calendarPanel={calendarPanel}
       itineraryPanel={itineraryPanel}
