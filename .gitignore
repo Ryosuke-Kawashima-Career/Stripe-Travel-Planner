@@ -1,0 +1,12 @@
+docs/
+agy-swarm-playbook/
+.env
+.env.bak
+.agents/swarm/.sweep_last
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+frontend/node_modules/
+frontend/dist/
+
