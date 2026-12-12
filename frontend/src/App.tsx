@@ -1,7 +1,31 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, apiClient, type TravelPlannerApiClient } from "./api";
+import { ChatPanel } from "./components/ChatPanel";
 import { AppShell } from "./layout/AppShell";
-import type { SessionState, StreamConnectionStatus } from "./types";
+import type {
+  AgentEvent,
+  ChatMessage,
+  SessionState,
+  StreamConnectionStatus,
+} from "./types";
+
+function mergeAgentEvents(
+  existing: AgentEvent[],
+  incoming?: AgentEvent[],
+): AgentEvent[] {
+  if (!incoming || incoming.length === 0) {
+    return existing;
+  }
+  const seen = new Set(existing.map((evt) => evt.id));
+  const merged = [...existing];
+  for (const evt of incoming) {
+    if (!seen.has(evt.id)) {
+      seen.add(evt.id);
+      merged.push(evt);
+    }
+  }
+  return merged;
+}
 
 export interface AppProps {
   client?: TravelPlannerApiClient;
@@ -31,6 +55,8 @@ export function App({
   const [streamStatus, setStreamStatus] =
     useState<StreamConnectionStatus>("disconnected");
   const [isLoadingSession, setIsLoadingSession] = useState(false);
+  const [isSendingChat, setIsSendingChat] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   const sessionId = session?.session_id ?? null;
 
@@ -71,6 +97,7 @@ export function App({
   const handleCreateSession = useCallback(async () => {
     setIsLoadingSession(true);
     setError(null);
+    setChatError(null);
     try {
       const created = await client.createSession();
       setSession(created);
@@ -87,6 +114,87 @@ export function App({
     }
   }, [client]);
 
+  const handleSendMessage = useCallback(
+    async (text: string) => {
+      setIsSendingChat(true);
+      setChatError(null);
+      try {
+        let activeSession = session;
+        if (!activeSession) {
+          activeSession = await client.createSession();
+          setSession(activeSession);
+        }
+
+        const response = await client.sendChat(activeSession.session_id, {
+          message: text,
+        });
+
+        setSession((current) => {
+          const base = current ?? activeSession!;
+          if (response.session) {
+            return {
+              ...response.session,
+              agent_events: mergeAgentEvents(
+                base.agent_events,
+                response.session.agent_events,
+              ),
+            };
+          }
+
+          const userMessage: ChatMessage = {
+            id: `msg_user_${Date.now()}`,
+            role: "user",
+            content: text,
+            timestamp: new Date().toISOString(),
+            metadata: {},
+          };
+          const nextMessages = [...base.messages, userMessage];
+          if (!nextMessages.some((m) => m.id === response.message.id)) {
+            nextMessages.push(response.message);
+          }
+
+          return {
+            ...base,
+            messages: nextMessages,
+            itinerary:
+              response.itinerary !== undefined
+                ? response.itinerary
+                : base.itinerary,
+            agent_events: mergeAgentEvents(
+              base.agent_events,
+              response.agent_events,
+            ),
+            updated_at: response.message.timestamp,
+          };
+        });
+      } catch (err) {
+        const message =
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Failed to send message";
+        setChatError(message);
+        throw err;
+      } finally {
+        setIsSendingChat(false);
+      }
+    },
+    [client, session],
+  );
+
+  const defaultChatPanel = (
+    <ChatPanel
+      messages={session?.messages ?? []}
+      itinerary={session?.itinerary ?? null}
+      isSending={isSendingChat}
+      error={chatError}
+      sessionId={sessionId}
+      onSendMessage={handleSendMessage}
+      onDismissError={() => setChatError(null)}
+    />
+  );
+
   return (
     <AppShell
       sessionId={sessionId}
@@ -95,7 +203,7 @@ export function App({
       error={error}
       onDismissError={() => setError(null)}
       onCreateSession={handleCreateSession}
-      chatPanel={chatPanel}
+      chatPanel={chatPanel ?? defaultChatPanel}
       swarmPanel={swarmPanel}
       mapPanel={mapPanel}
       calendarPanel={calendarPanel}
