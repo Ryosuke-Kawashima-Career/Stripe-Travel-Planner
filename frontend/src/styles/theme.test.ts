@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import appCss from "./app.css?raw";
 import chatPanelCss from "../components/ChatPanel.css?raw";
+import swarmPanelCss from "../components/SwarmPanel.css?raw";
 
 function extractCssVar(css: string, name: string): string {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -55,8 +56,23 @@ describe("Light theme styling", () => {
     expect(contrastRatio(errText, errBg)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("does not leave dark-theme low-contrast error text in stylesheets", () => {
+  it("does not leave dark-theme low-contrast pastel text colors in stylesheets", () => {
     expect(appCss).not.toContain("#fecaca");
     expect(chatPanelCss).not.toContain("#fecaca");
+
+    const forbiddenDarkTextColors = [
+      "#93c5fd",
+      "#fcd34d",
+      "#86efac",
+      "#fca5a5",
+      "#fecaca",
+      "#fde68a",
+      "#c7d2fe",
+    ];
+    for (const color of forbiddenDarkTextColors) {
+      expect(swarmPanelCss).not.toMatch(
+        new RegExp(`(?<!border-)color:\\s*${color}`, "i"),
+      );
+    }
   });
 });

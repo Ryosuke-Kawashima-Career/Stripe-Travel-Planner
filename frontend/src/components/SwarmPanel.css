@@ -27,19 +27,19 @@
 }
 
 .swarm-count--working {
-  color: #93c5fd;
+  color: #1d4ed8;
 }
 
 .swarm-count--waiting {
-  color: #fcd34d;
+  color: #92400e;
 }
 
 .swarm-count--done {
-  color: #86efac;
+  color: #15803d;
 }
 
 .swarm-count--error {
-  color: #fca5a5;
+  color: #b91c1c;
   font-weight: 600;
 }
 
@@ -54,15 +54,15 @@
 }
 
 .swarm-alert--error {
-  background: rgba(239, 68, 68, 0.14);
+  background: var(--status-err-bg);
   border: 1px solid var(--status-err);
-  color: #fecaca;
+  color: var(--status-err-text);
 }
 
 .swarm-alert--waiting {
-  background: rgba(245, 158, 11, 0.12);
+  background: #fffbeb;
   border: 1px solid var(--status-warn);
-  color: #fde68a;
+  color: #92400e;
 }
 
 .swarm-alert-title {
@@ -112,21 +112,22 @@
 }
 
 .swarm-agent-card[data-agent-status="working"] {
-  border-color: rgba(96, 165, 250, 0.65);
+  border-color: #93c5fd;
+  background: #eff6ff;
 }
 
 .swarm-agent-card[data-agent-status="waiting"] {
-  border-color: rgba(245, 158, 11, 0.7);
-  background: rgba(245, 158, 11, 0.06);
+  border-color: #f59e0b;
+  background: #fffbeb;
 }
 
 .swarm-agent-card[data-agent-status="error"] {
   border-color: var(--status-err);
-  background: rgba(239, 68, 68, 0.09);
+  background: var(--status-err-bg);
 }
 
 .swarm-agent-card[data-agent-status="done"] {
-  border-color: rgba(34, 197, 94, 0.45);
+  border-color: #86efac;
 }
 
 .swarm-agent-top {
@@ -181,33 +182,33 @@
 }
 
 .swarm-status-badge--idle {
-  background: rgba(148, 163, 184, 0.14);
-  color: #94a3b8;
-  border-color: rgba(148, 163, 184, 0.3);
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
 }
 
 .swarm-status-badge--working {
-  background: rgba(59, 130, 246, 0.18);
-  color: #93c5fd;
-  border-color: rgba(96, 165, 250, 0.45);
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
 }
 
 .swarm-status-badge--waiting {
-  background: rgba(245, 158, 11, 0.18);
-  color: #fcd34d;
-  border-color: rgba(245, 158, 11, 0.5);
+  background: #fffbeb;
+  color: #92400e;
+  border-color: #fcd34d;
 }
 
 .swarm-status-badge--done {
-  background: rgba(34, 197, 94, 0.16);
-  color: #86efac;
-  border-color: rgba(34, 197, 94, 0.45);
+  background: #f0fdf4;
+  color: #15803d;
+  border-color: #bbf7d0;
 }
 
 .swarm-status-badge--error {
-  background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
-  border-color: rgba(239, 68, 68, 0.65);
+  background: var(--status-err-bg);
+  color: #b91c1c;
+  border-color: #fca5a5;
 }
 
 .swarm-agent-task {
@@ -218,7 +219,7 @@
 }
 
 .swarm-agent-task--error {
-  color: #fecaca;
+  color: var(--status-err-text);
 }
 
 .swarm-agent-meta {
@@ -306,11 +307,12 @@
 
 .swarm-event-item[data-event-status="error"] {
   border-color: var(--status-err);
-  background: rgba(239, 68, 68, 0.1);
+  background: var(--status-err-bg);
 }
 
 .swarm-event-item[data-event-status="waiting"] {
-  border-color: rgba(245, 158, 11, 0.55);
+  border-color: #f59e0b;
+  background: #fffbeb;
 }
 
 .swarm-event-meta {
@@ -329,7 +331,7 @@
 }
 
 .swarm-event-agent {
-  color: #c7d2fe;
+  color: #4338ca;
   font-weight: 600;
 }
 
@@ -343,5 +345,5 @@
   margin: 0;
   font-size: 0.74rem;
   font-family: var(--font-mono);
-  color: #fca5a5;
+  color: var(--status-err-text);
 }
