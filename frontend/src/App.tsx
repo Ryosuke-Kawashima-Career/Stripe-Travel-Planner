@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, apiClient, type TravelPlannerApiClient } from "./api";
+import { CalendarView } from "./components/CalendarView";
 import { ChatPanel } from "./components/ChatPanel";
+import { MapView } from "./components/MapView";
 import { SwarmPanel } from "./components/SwarmPanel";
 import { AppShell } from "./layout/AppShell";
 import type {
@@ -213,8 +215,10 @@ export function App({
           />
         )
       }
-      mapPanel={mapPanel}
-      calendarPanel={calendarPanel}
+      mapPanel={mapPanel ?? <MapView itinerary={session?.itinerary ?? null} />}
+      calendarPanel={
+        calendarPanel ?? <CalendarView itinerary={session?.itinerary ?? null} />
+      }
       itineraryPanel={itineraryPanel}
       checkoutPanel={checkoutPanel}
     />
